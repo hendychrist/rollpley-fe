@@ -1,7 +1,8 @@
 "use client";
 import { Plus, Search, X } from "lucide-react";
 import Link from "next/link";
-import { useCallback, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
+import { type MouseEvent, useCallback, useRef, useState } from "react";
 import { Button } from "@/components/base/button";
 import { BaseErrorState } from "@/components/base/error-state";
 import { EmptyState } from "@/components/base/empty-state";
@@ -19,8 +20,24 @@ import { AccountVisibilityProvider } from "@/components/employee/account-visibil
 import { EMPLOYMENT_STATUS } from "@/constants/status";
 import { useEmployeeList } from "@/hooks/use-employee";
 
+// Interactive controls inside a row keep their own behavior (name link, account
+// visibility eyes, any future checkbox/menu); a row click never overrides them.
+const ROW_INTERACTIVE = "a, button, input, label, select, textarea, summary, [role='button'], [role='checkbox'], [role='menuitem'], [contenteditable='true']";
+
 export function EmployeeWorkspace() {
+  const router = useRouter();
   const list = useEmployeeList();
+  // Full-row navigation for the employee table. The name <Link> stays the
+  // canonical (keyboard / modifier-click / context-menu) target; this only adds
+  // a plain primary click on the rest of the row, to the same href.
+  function openEmployeeRow(event: MouseEvent<HTMLTableRowElement>, href: string) {
+    if (event.defaultPrevented || event.button !== 0 || event.detail > 1) return;
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    const target = event.target;
+    if (!(target instanceof Element) || target.closest(ROW_INTERACTIVE)) return;
+    if (window.getSelection()?.toString()) return; // user is selecting text
+    router.push(href);
+  }
   const [creating, setCreating] = useState(false);
   // While POST /employees is in flight the dialog cannot be dismissed, so a
   // failure stays visible with the entered values. Ref = synchronous check,
@@ -113,7 +130,7 @@ export function EmployeeWorkspace() {
                   employees: list.data.rows.map((employee) => employee.id),
                 })}
               >
-                <table className="data-table employee-table">
+                <table className="data-table employee-table employee-table--navigable">
                 <thead>
                   <tr>
                     <th scope="col">Nama</th>
@@ -128,12 +145,13 @@ export function EmployeeWorkspace() {
                   {list.data.rows.map((employee) => {
                     const accounts =
                       list.data.accounts[employee.id] ?? [];
+                    const detailHref = `/master-karyawan/${employee.id}`;
 
                     return (
-                      <tr key={employee.id}>
+                      <tr key={employee.id} onClick={(event) => openEmployeeRow(event, detailHref)}>
                         <td>
                           <Link
-                            href={`/master-karyawan/${employee.id}`}
+                            href={detailHref}
                           >
                             {employee.official_name}
                           </Link>

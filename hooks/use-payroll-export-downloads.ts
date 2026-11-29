@@ -1,5 +1,5 @@
 "use client";
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useSyncExternalStore } from "react";
 import type { ExportFile } from "@/type/payroll";
 import { toApiClientError } from "@/utils/api-error";
 
@@ -8,7 +8,8 @@ import { toApiClientError } from "@/utils/api-error";
  *
  * Owns download orchestration only — server export state stays in RTK Query
  * (`usePayrollDetail` → `exportsQuery` / `exportStatusQuery`). No new Redux
- * state is introduced; all UI state here is local hook state.
+ * state is introduced; download state lives in a small per-tab registry in
+ * this module (see below) so it is bound to its batch and survives remounts.
  *
  * Reuses the exact same authenticated transport as the individual "Unduh"
  * button (`downloadExport`) — bulk download calls `downloadOne` N times,
@@ -109,75 +110,120 @@ function downloadErrorSummary(error: unknown, group: string): string {
   return `${group} gagal diunduh`;
 }
 
-export function usePayrollExportDownloads(batchId: string) {
-  // Local UI state only — no Redux. `index` = next file to fetch; when the
-  // run completes, `index === files.length` and `result` holds the summary.
-  const [bulk, setBulk] = useState<{ running: boolean; index: number; files: ExportFile[]; result: BulkDownloadResult | null }>({
-    running: false,
-    index: 0,
-    files: [],
-    result: null,
-  });
-  // Guards against double clicks: React state updates are async, so a second
-  // click within the same tick still sees running=false — the ref catches it.
-  const runningRef = useRef(false);
-  const activeRef = useRef(false);
+// ── Per-tab download registry (module scope, no provider) ──────────────────
+// Every lock, progress value, summary and error is keyed by its batch and
+// survives BatchDetail remounts (A → list → A, or switching batch ids), so:
+//   • an in-flight file can never be requested a second time,
+//   • individual and bulk downloads of the SAME batch exclude each other,
+//   • downloads of different batches stay independent,
+//   • a navigation never cancels a running download.
+// Each operation carries a token; an older operation can never overwrite or
+// clear the state written by a newer one.
+type BulkRun = { token: number; running: boolean; index: number; files: ExportFile[]; result: BulkDownloadResult | null };
+const registry = {
+  /** exportId → batchId of every individual download in flight. */
+  files: new Map<string, string>(),
+  /** batchId → latest bulk run of that batch. */
+  bulk: new Map<string, BulkRun>(),
+  /** batchId → latest individual download failure of that batch. */
+  failures: new Map<string, { token: number; error: unknown }>(),
+  version: 0,
+};
+let tokenSeq = 0;
+const listeners = new Set<() => void>();
+function emit() { registry.version += 1; listeners.forEach((listener) => listener()); }
+function subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; }
+const getVersion = () => registry.version;
+function individualActive(batchId: string): boolean {
+  for (const owner of registry.files.values()) if (owner === batchId) return true;
+  return false;
+}
 
-  const downloadOne = useCallback(
-    async (file: ExportFile) => {
-      // Lazy import keeps the hook transport-independent (and testable):
-      // bulk and individual downloads share the exact same authenticated
-      // fetch (GET /payroll/batches/:id/exports/:exportId → blob → anchor).
-      const { downloadExport } = await import("@/utils/download");
-      await downloadExport(batchId, file.id, file.filename);
-    },
-    [batchId],
-  );
+// Lazy import keeps the hook transport-independent (and testable): bulk and
+// individual downloads share the exact same authenticated fetch
+// (GET /payroll/batches/:id/exports/:exportId → blob → anchor).
+async function transport(batchId: string, file: ExportFile) {
+  const { downloadExport } = await import("@/utils/download");
+  await downloadExport(batchId, file.id, file.filename);
+}
 
-  const downloadAll = useCallback(
-    async (files: ExportFile[]) => {
-      if (runningRef.current || activeRef.current || files.length === 0) return;
-      runningRef.current = true;
-      activeRef.current = true;
-      setBulk({ running: true, index: 0, files, result: null });
+/** One file. Ignored while the same file is in flight or this batch runs a bulk download. */
+async function runIndividual(batchId: string, file: ExportFile) {
+  if (registry.bulk.get(batchId)?.running || registry.files.has(file.id)) return; // synchronous lock check
+  const token = ++tokenSeq;
+  registry.files.set(file.id, batchId);
+  registry.failures.delete(batchId);
+  emit();
+  try { await transport(batchId, file); }
+  catch (error) {
+    const latest = registry.failures.get(batchId);
+    if (!latest || latest.token < token) registry.failures.set(batchId, { token, error });
+  }
+  finally {
+    if (registry.files.get(file.id) === batchId) registry.files.delete(file.id);
+    emit();
+  }
+}
 
-      const successful: string[] = [];
-      const failed: Array<{ group: string; message: string }> = [];
-
-      for (let index = 0; index < files.length; index++) {
-        const file = files[index];
-        setBulk((current) => ({ ...current, index }));
-        try {
-          await downloadOne(file);
-          successful.push(file.output_group);
-        } catch (error) {
-          failed.push({ group: file.output_group, message: downloadErrorSummary(error, file.output_group) });
-          // Auth failure (401/403): further requests are pointless — the
-          // session/authorization is already broken for the whole operation.
-          if (isHttpStatus(error, 401) || isHttpStatus(error, 403)) break;
-        }
+/** All ready files, sequentially; the batch's bulk lock is held for the whole run. */
+async function runBulk(batchId: string, files: ExportFile[]) {
+  if (files.length === 0 || registry.bulk.get(batchId)?.running || individualActive(batchId)) return; // synchronous lock check
+  const token = ++tokenSeq;
+  const current = () => registry.bulk.get(batchId)?.token === token;
+  registry.bulk.set(batchId, { token, running: true, index: 0, files, result: null });
+  registry.failures.delete(batchId);
+  emit();
+  const successful: string[] = [];
+  const failed: Array<{ group: string; message: string }> = [];
+  try {
+    for (let index = 0; index < files.length; index++) {
+      const file = files[index];
+      if (current()) { registry.bulk.set(batchId, { token, running: true, index, files, result: null }); emit(); }
+      try {
+        await transport(batchId, file);
+        successful.push(file.output_group);
+      } catch (error) {
+        failed.push({ group: file.output_group, message: downloadErrorSummary(error, file.output_group) });
+        // Auth failure (401/403): further requests are pointless — the
+        // session/authorization is already broken for the whole operation.
+        if (isHttpStatus(error, 401) || isHttpStatus(error, 403)) break;
       }
+    }
+  } finally {
+    if (current()) registry.bulk.set(batchId, { token, running: false, index: files.length, files, result: { successful, failed } });
+    emit();
+  }
+}
 
-      setBulk({ running: false, index: files.length, files, result: { successful, failed } });
-      runningRef.current = false;
-      activeRef.current = false;
-    },
-    [downloadOne],
-  );
+export function usePayrollExportDownloads(batchId: string) {
+  // Re-render on every registry change; all values below are read for `batchId` only.
+  useSyncExternalStore(subscribe, getVersion, getVersion);
+  const run = registry.bulk.get(batchId);
 
   const state: BulkDownloadState = {
-    isDownloadingAll: bulk.running,
+    isDownloadingAll: Boolean(run?.running),
     // The file currently in flight: `index` points at the file about to be
     // fetched, and `completedCount === index` while running.
-    downloadingExportId: bulk.running ? bulk.files[bulk.index]?.id ?? null : null,
-    completedCount: bulk.running ? bulk.index : bulk.result ? bulk.result.successful.length + bulk.result.failed.length : 0,
-    totalCount: bulk.files.length,
-    result: bulk.running ? null : bulk.result,
+    downloadingExportId: run?.running ? run.files[run.index]?.id ?? null : null,
+    completedCount: !run ? 0 : run.running ? run.index : run.result ? run.result.successful.length + run.result.failed.length : 0,
+    totalCount: run?.files.length ?? 0,
+    result: run && !run.running ? run.result : null,
   };
+
+  const downloadOne = useCallback((file: ExportFile) => transport(batchId, file), [batchId]);
+  const downloadAll = useCallback((files: ExportFile[]) => runBulk(batchId, files), [batchId]);
+  const downloadFile = useCallback((file: ExportFile) => runIndividual(batchId, file), [batchId]);
 
   return {
     state,
     downloadOne,
     downloadAll,
+    downloadFile,
+    /** True while this export file has an individual request in flight. */
+    isFileDownloading: (exportId: string) => registry.files.has(exportId),
+    /** True while any individual download of this batch is in flight (blocks bulk). */
+    individualDownloadActive: individualActive(batchId),
+    /** Latest individual download failure of this batch (raw; normalize for display). */
+    downloadError: registry.failures.get(batchId)?.error ?? null,
   };
 }

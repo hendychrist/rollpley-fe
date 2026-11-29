@@ -14,6 +14,7 @@ export function useMasterImport() {
   const [files, setFiles] = useState<File[]>([]); const [progress, setProgress] = useState<number | null>(null); const [uploading, setUploading] = useState(false); const [error, setError] = useState<ApiClientError | null>(null); const [notice, setNotice] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const uploadGuardRef = useRef(false);
+  const confirmGuardRef = useRef(false);
   const session = useGetMasterImportQuery(importId ?? "", { skip: !importId, refetchOnFocus: false }); const [confirm, confirmState] = useConfirmMasterImportMutation();
 
   // Shared intake for picker and drop: append, reject conflicts, never overwrite or truncate.
@@ -40,7 +41,15 @@ export function useMasterImport() {
     catch (reason) { setError(getApiError(reason, { method: "POST", endpoint: "/master-imports" })); }
     finally { setUploading(false); uploadGuardRef.current = false; }
   }
-  async function confirmImport() { if (!importId) return; setError(null); try { await confirm(importId).unwrap(); } catch (reason) { setError(getApiError(reason)); } }
+  // Synchronous in-flight guard (same pattern as uploadGuardRef): a second
+  // activation before React re-renders the disabled button is ignored.
+  async function confirmImport() {
+    if (!importId || confirmGuardRef.current) return;
+    confirmGuardRef.current = true;
+    setError(null);
+    try { await confirm(importId).unwrap(); } catch (reason) { setError(getApiError(reason)); }
+    finally { confirmGuardRef.current = false; }
+  }
   return {
     files, addFiles, removeFile, openPicker, inputRef, notice,
     selectedCount: files.length,

@@ -173,6 +173,59 @@
 .success-dialog p { margin: 0 0 8px; color: var(--text-secondary); font-size: var(--fs-md); }
 .success-dialog .button { min-width: 112px; }
 
+/* Opt-in variant (SuccessDialog animated): fade + scale in, fade out. */
+.success-dialog-backdrop--animated { animation: success-dialog-backdrop-in 200ms ease-out both; }
+.success-dialog-backdrop--animated .success-dialog { animation: success-dialog-in 240ms var(--ease-expand) both; }
+.success-dialog-backdrop--animated.is-closing { animation: success-dialog-out 160ms ease-in both; }
+@keyframes success-dialog-backdrop-in { from { opacity: 0; } }
+@keyframes success-dialog-in { from { opacity: 0; transform: scale(0.97); } }
+@keyframes success-dialog-out { to { opacity: 0; } }
+
+.success-dialog--finalize { width: min(100%, 380px); }
+
+/* FinalizeFlowDialog: one card for processing → success / uncertain. Same width
+   in every state; content swaps with a short fade inside the same backdrop. */
+.success-dialog.finalize-flow { width: min(100%, 400px); }
+.finalize-flow__content { display: grid; justify-items: center; align-content: center; gap: 12px; width: 100%; animation: finalize-flow-content-in 200ms ease-out both; }
+.finalize-flow__status { display: grid; gap: 12px; }
+/* Subtle close icon (processing, success and uncertain views of this dialog only). */
+.finalize-flow .success-dialog__close {
+  top: 12px;
+  right: 12px;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border-radius: var(--radius-pill);
+  transition: background-color var(--motion-hover), color var(--motion-hover);
+}
+.finalize-flow .success-dialog__close:hover { background: var(--surface-muted); color: var(--text-heading); }
+/* focus-visible: the global button ring (globals.css) applies unchanged. */
+.finalize-flow__warning { color: var(--warning); }
+@keyframes finalize-flow-content-in { from { opacity: 0; } }
+
+/* SuccessCheck (components/base/success-check.tsx): decorative, 112px.
+   SVG mirrors the Lottie geometry; colors via classes. */
+.success-check { position: relative; display: block; width: 112px; height: 112px; }
+.success-check__svg,
+.success-check__player { position: absolute; inset: 0; width: 100%; height: 100%; }
+.success-check__svg { display: block; overflow: visible; }
+.sc-ring { fill: var(--brand-primary-soft); }
+.sc-core { fill: var(--brand-primary); }
+.sc-accent { fill: var(--brand-accent); transform-box: fill-box; transform-origin: center; }
+.sc-check { fill: none; stroke: #fff; stroke-width: 8; stroke-linecap: round; stroke-linejoin: round; }
+/* lottie: the SVG shows frame 0 (no check) until the canvas has painted. */
+.success-check[data-mode="lottie"] .sc-check,
+.success-check[data-mode="lottie"] .sc-accent { opacity: 0; }
+.success-check[data-mode="lottie"] .success-check__player { visibility: hidden; }
+.success-check[data-painted="true"] .success-check__player { visibility: visible; }
+.success-check[data-painted="true"] .success-check__svg { visibility: hidden; }
+/* css: same drawing without the runtime (mobile / short viewports). */
+.success-check[data-mode="css"] .sc-check { stroke-dasharray: 1; animation: sc-draw 450ms cubic-bezier(0.2, 0, 0, 1) 70ms both; }
+.success-check[data-mode="css"] .sc-accent { animation: sc-pop 200ms ease-out 370ms both; }
+.success-check[data-mode="css"] .sc-accent--late { animation-delay: 420ms; }
+@keyframes sc-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes sc-pop { from { opacity: 0; transform: scale(0.4); } }
+
 @media (max-width: 640px) {
   .conflict-row__head { flex-direction: column; align-items: flex-start; gap: 8px; }
   .conflict-row__head > div:last-child { justify-content: space-between; width: 100%; }
@@ -184,4 +237,10 @@
 @media (prefers-reduced-motion: reduce) {
   .conflict-disclosure,
   .conflict-row__body { transition: none; }
+  .success-dialog-backdrop--animated,
+  .success-dialog-backdrop--animated.is-closing,
+  .success-dialog-backdrop--animated .success-dialog,
+  .success-check[data-mode] .sc-check,
+  .success-check[data-mode] .sc-accent,
+  .finalize-flow__content { animation: none; }
 }

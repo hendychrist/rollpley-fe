@@ -1,7 +1,7 @@
 "use client";
 
 import Link, { useLinkStatus } from "next/link";
-import { LoaderCircle, Trash2, X } from "lucide-react";
+import { ChevronRight, LoaderCircle, Trash2, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Alert } from "@/components/base/alert";
 import { Button } from "@/components/base/button";
@@ -52,6 +52,7 @@ export function BatchList() {
   const listRef = useRef<HTMLDivElement>(null);
   const [fetchDeletionSelection, selectionState] = useLazyGetPayrollDeletionSelectionQuery();
   const [bulkDelete, deleteState] = useBulkDeletePayrollBatchesMutation();
+  const deletingRef = useRef(false);
   const { data, isLoading, isFetching, isError, error, refetch } = useGetPayrollBatchesQuery({ page, pageSize: 6 });
   const selectedCount = selectedIds.size;
   const allEligibleSelected = Boolean(allSelection && selectedCount === allSelection.ids.length && allSelection.ids.every((id) => selectedIds.has(id)));
@@ -121,7 +122,10 @@ export function BatchList() {
   function openDialog() { if (selectedCount) { setDialogIds([...selectedIds]); setActionError(null); setActionMessage(null); } }
 
   async function confirmDelete() {
-    if (!dialogIds?.length || deleteState.isLoading) return;
+    // Synchronous lock: deleteState.isLoading is a render snapshot, so a second
+    // activation before re-render would send another bulk-delete (→ NOT_FOUND).
+    if (!dialogIds?.length || deleteState.isLoading || deletingRef.current) return;
+    deletingRef.current = true;
     const submittedIds = [...dialogIds]; setActionError(null); setActionMessage(null);
     try {
       const result = await bulkDelete(submittedIds).unwrap();
@@ -145,6 +149,8 @@ export function BatchList() {
         await refetch(); await reconcileSelection(); return;
       }
       setActionError(normalized);
+    } finally {
+      deletingRef.current = false;
     }
   }
 
@@ -199,6 +205,7 @@ function BatchRowLinkContent({ batch }: { batch: PayrollBatch }) {
       <small aria-live="polite">{pending ? "Membuka batch…" : subtitle}</small>
     </span>
     <span className="batch-row__meta"><StatusBadge label={BATCH_STATUS[batch.status] ?? batch.status} tone={statusTone(batch.status)} /><small>Diperbarui {formatDateTime(batch.updated_at)}</small></span>
+    <ChevronRight className="batch-row__chevron" aria-hidden size={18} />
   </>;
 }
 

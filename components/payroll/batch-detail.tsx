@@ -1,7 +1,7 @@
 "use client";
 import { ArrowLeft, Download, FileCheck2, Play, RefreshCw, CalendarClock, AlertTriangle } from "lucide-react";
 import Link from "next/link";
-import { useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Alert } from "@/components/base/alert";
 import { BaseErrorState, BaseInlineError } from "@/components/base/error-state";
 import { EmptyState } from "@/components/base/empty-state";
@@ -12,10 +12,11 @@ import { StatusBadge } from "@/components/base/status-badge";
 import { BATCH_STATUS } from "@/constants/status";
 import { usePayrollDetail } from "@/hooks/use-payroll-detail";
 import { usePayrollExportDownloads, allExportsReady, readyExportFiles, bulkDownloadProgressLabel, bulkDownloadSummary } from "@/hooks/use-payroll-export-downloads";
-import { downloadExport } from "@/utils/download";
 import { formatCurrency, formatDateTime, periodLabel } from "@/utils/format";
 import { ReviewQueue } from "@/components/payroll/review-queue";
 import { SourceWarnings } from "@/components/payroll/source-warnings";
+import { ProcessingCard } from "@/components/payroll/processing-card";
+import { FinalizeFlowDialog, type FinalizeFlowView } from "@/components/payroll/finalize-flow-dialog";
 import { getApiError } from "@/redux/api";
 import type { ApiClientError } from "@/type/api";
 import type { EmployeeInput } from "@/type/employee";
@@ -62,7 +63,6 @@ const YEARS: number[] = Array.from({ length: 5 }, (_, i) => new Date().getFullYe
 
 export function BatchDetail({ id, reviewId, reviewPage = 1, reviewFilter = "all" }: { id: string; reviewId?: string; reviewPage?: number; reviewFilter?: "all" | "identity" | "account" }) {
   const state = usePayrollDetail(id, reviewPage);
-  const [downloadError, setDownloadError] = useState<ApiClientError | null>(null);
   const [createError, setCreateError] = useState<string | null>(null);
   const [periodError, setPeriodError] = useState<ApiClientError | null>(null);
   const [finalizePhase, setFinalizePhase] = useState<"idle" | "finalizing" | "exporting">("idle");
@@ -79,6 +79,65 @@ export function BatchDetail({ id, reviewId, reviewPage = 1, reviewFilter = "all"
   // Handler-level lock for the whole finalize → export flow, acquired before window.confirm.
   const finalizingRef = useRef(false);
   const bulkDownload = usePayrollExportDownloads(id);
+  // Finalize feedback modal (presentation only; business state stays in
+  // finalizePhase / celebrate / the batch query):
+  // - `flow` starts when the confirm dialog is accepted, scoped to this batch
+  //   id, and holds only presentation (hidden, settled outcome).
+  // - `celebrate` is set only after this page's finalize call resolved.
+  // - Success needs the settled local sequence AND the authoritative
+  //   `finalized` batch status; it consumes the trigger once
+  //   (`successShownRef`). Everything resets when the batch id changes.
+  const [celebrate, setCelebrate] = useState<{ batchId: string } | null>(null);
+  const [flow, setFlow] = useState<{ batchId: string; token: number; outcome: "success" | "uncertain" | null; hidden: boolean } | null>(null);
+  if (celebrate && celebrate.batchId !== id) setCelebrate(null);
+  if (flow && flow.batchId !== id) setFlow(null);
+  const currentIdRef = useRef(id);
+  currentIdRef.current = id;
+  const successShownRef = useRef<string | null>(null);
+  const flowTokenRef = useRef(0);
+  const confirmStartedRef = useRef(0);
+  const confirmedFinalized = state.batch.data?.id === id && state.batch.data.status === "finalized";
+  const flowView: FinalizeFlowView | null = !flow || flow.batchId !== id ? null
+    : flow.outcome ?? (
+      finalizePhase === "finalizing" ? "finalizing"
+        : finalizePhase === "exporting" ? "exporting"
+          : celebrate?.batchId !== id ? null // settled without a successful finalize: close
+            : confirmedFinalized ? "success" : "confirming");
+  const batchRefetchRef = useRef(state.batch.refetch);
+  batchRefetchRef.current = state.batch.refetch;
+  useEffect(() => {
+    if (!flow || flow.outcome) return;
+    if (flowView === "success") {
+      successShownRef.current = flow.batchId;
+      setCelebrate(null);
+      setFlow({ ...flow, outcome: "success", hidden: false });
+    } else if (flowView === null && finalizePhase === "idle") {
+      setFlow(null);
+    } else if (flowView === "confirming" && confirmStartedRef.current !== flow.token) {
+      // Bounded confirmation read (each read uses the 60s request timeout):
+      // the first may join a request that started before finalize settled, so
+      // a non-finalized answer gets one fresh read. Still not finalized, or a
+      // failed read, means "uncertain" — never success, never assumed failure.
+      confirmStartedRef.current = flow.token;
+      const { batchId, token } = flow;
+      void (async () => {
+        for (let attempt = 0; attempt < 2; attempt++) {
+          try {
+            const latest = await batchRefetchRef.current().unwrap();
+            if (latest.status === "finalized") return; // the store update drives success
+          } catch { break; }
+        }
+        setFlow((current) => current && current.batchId === batchId && current.token === token && !current.outcome ? { ...current, outcome: "uncertain", hidden: false } : current);
+      })();
+    }
+  }, [flow, flowView, finalizePhase]);
+  const fileBankHeadingRef = useRef<HTMLHeadingElement>(null);
+  const batchTitleRef = useRef<HTMLHeadingElement>(null);
+  const hideFlow = useCallback(() => setFlow((current) => current ? { ...current, hidden: true } : current), []);
+  const closeFlow = useCallback(() => setFlow(null), []);
+  // Stable targets only: the finalize button can unmount right after a failed
+  // or timed-out request (a refetch may reveal the batch is finalized).
+  const flowReturnFocus = useCallback(() => fileBankHeadingRef.current ?? batchTitleRef.current, []);
 
   // The File bank shows one current record per bank group (newest first).
   // Bulk download is eligible only when BCA, OTHER and SUMSEL are all ready.
@@ -105,24 +164,30 @@ export function BatchDetail({ id, reviewId, reviewPage = 1, reviewFilter = "all"
   const pendingRows = state.pendingMatches.data?.rows ?? [];
   const pendingTotal = state.pendingMatches.data?.meta?.total ?? 0;
 
+  // Processing card visibility, from backend state only:
+  // 1. The run status is authoritative: "processing" shows the card; an explicit
+  //    "completed"/"failed" always hides it (review flow / error take over).
+  // 2. Before the first status response arrives (initial polling gap), the batch
+  //    status is used: the backend sets "parsing"/"matching" only while a run is
+  //    active (run is created first; success → "matched", failure → "upload_failed").
+  //    Never for "uploaded" without a run, and not when the status request failed.
+  const runStatus = processing?.Status;
+  const showProcessing = runStatus === "processing"
+    || (!runStatus && !state.processing.isError && (batch.status === "parsing" || batch.status === "matching"));
+
   const processingFailure: ApiClientError | null = processing?.Status === "failed"
     ? { status: "CUSTOM_ERROR", code: processing.ErrorCode ?? "PROCESSING_FAILED", message: "Payroll processing failed.", title: "Payroll processing failed", explanation: "The uploaded data is still stored. Review the backend error code before starting another processing attempt.", kind: "unknown", method: "GET", endpoint: `/payroll/batches/${id}/processing-status`, timestamp: processing.UpdatedAt ?? batch.updated_at, retryable: false }
     : null;
 
-  async function download(exportId: string, filename: string) {
-    setDownloadError(null);
-    try { await downloadExport(id, exportId, filename); }
-    catch (reason) { setDownloadError(getApiError(reason)); }
-  }
-
+  // Downloads are owned by usePayrollExportDownloads: per-file and per-batch
+  // locks (synchronous), individual ↔ bulk exclusion within a batch, and
+  // errors/summaries bound to their originating batch.
+  const downloadError = bulkDownload.downloadError ? getApiError(bulkDownload.downloadError) : null;
+  function download(file: ExportFile) { void bulkDownload.downloadFile(file); }
   // One click attempts all three ready files in sequence. A single-file
   // failure never blocks the others; a 401/403 stops the run because the
-  // session itself is broken. Individual buttons for the in-flight file are
-  // disabled to prevent duplicate requests of the same artifact.
-  async function downloadAllReady() {
-    setDownloadError(null);
-    await bulkDownload.downloadAll(readyExports);
-  }
+  // session itself is broken.
+  async function downloadAllReady() { await bulkDownload.downloadAll(readyExports); }
 
   const bulkSummary = bulkDownloadSummary(bulkDownload.state.result);
 
@@ -143,9 +208,11 @@ export function BatchDetail({ id, reviewId, reviewPage = 1, reviewFilter = "all"
     finalizingRef.current = true;
     try {
       if (!window.confirm("Finalisasi bersifat utuh dan tidak dapat diubah. Lanjutkan hanya jika seluruh ringkasan sudah benar.")) return;
+      setFlow({ batchId: id, token: ++flowTokenRef.current, outcome: null, hidden: false });
       setFinalizePhase("finalizing");
       const finalizeOk = await guard("finalize", () => state.finalize()).catch(() => false);
       if (finalizeOk) {
+        if (currentIdRef.current === id && successShownRef.current !== id) setCelebrate({ batchId: id });
         setFinalizePhase("exporting");
         await guard("generate", () => state.generate()).catch(() => undefined);
       }
@@ -210,7 +277,7 @@ export function BatchDetail({ id, reviewId, reviewPage = 1, reviewFilter = "all"
     <Link href="/payroll" className="back-link"><ArrowLeft size={16} />Payroll</Link>
     <header className="batch-header">
       <div>
-        <h1>{[batch.period ? periodLabel(batch.period) : null, batch.unit || null].filter(Boolean).join(" · ") || "Batch payroll"}</h1>
+        <h1 ref={batchTitleRef} tabIndex={-1}>{[batch.period ? periodLabel(batch.period) : null, batch.unit || null].filter(Boolean).join(" · ") || "Batch payroll"}</h1>
         <p>{batch.original_filename} · diperbarui {formatDateTime(batch.updated_at)}</p>
       </div>
       <StatusBadge label={BATCH_STATUS[batch.status] ?? batch.status} tone={batch.status === "finalized" ? "success" : batch.status.includes("failed") ? "danger" : "pending"} />
@@ -228,7 +295,7 @@ export function BatchDetail({ id, reviewId, reviewPage = 1, reviewFilter = "all"
     ) : null}
 
     {state.processing.isError ? <BaseInlineError error={state.processing.error} /> : null}
-    {processing?.Status === "processing" ? <Panel className="processing-card"><span className="processing-pulse" /><div><h2>Payroll sedang diproses</h2><p>Tahap: {processing.Stage ?? "membaca dokumen"}. Status ini berasal dari backend dan halaman akan diperbarui otomatis.</p></div></Panel> : null}
+    {showProcessing ? <ProcessingCard /> : null}
     {processingFailure ? <BaseInlineError error={processingFailure} /> : null}
     {state.pendingMatches.isError ? <BaseInlineError error={state.pendingMatches.error} /> : null}
 
@@ -418,13 +485,14 @@ export function BatchDetail({ id, reviewId, reviewPage = 1, reviewFilter = "all"
       <section className="workflow-section">
         <div className="section-heading">
           <div>
-            <h2>File bank</h2>
+            <h2 ref={fileBankHeadingRef} tabIndex={-1}>File bank</h2>
             <p>File siap diunduh berarti artefak tersimpan, bukan bukti transfer bank telah dilakukan.</p>
           </div>
           {allReady ? (
             <Button
               onClick={() => void downloadAllReady()}
               loading={bulkDownload.state.isDownloadingAll}
+              disabled={bulkDownload.individualDownloadActive}
               loadingLabel={bulkDownloadProgressLabel(bulkDownload.state)}
             >
               <Download size={17} />Unduh semua file
@@ -452,7 +520,9 @@ export function BatchDetail({ id, reviewId, reviewPage = 1, reviewFilter = "all"
                 // state is unknown, so an animating bar would imply a fresh
                 // backend update. Resume on the next successful poll.
                 const isStale = state.exportStatusQuery.isError && file.status === "uploading";
-                const isDownloading = bulkDownload.state.isDownloadingAll && bulkDownload.state.downloadingExportId === file.id;
+                // Every individual "Unduh" is unavailable for the whole bulk run,
+                // including files the sequence has not reached yet.
+                const isDownloading = bulkDownload.state.isDownloadingAll;
                 return (
                   <div key={file.id}>
                     <span><strong>{file.output_group}</strong><small>{file.filename} · {file.recipient_count} penerima · {formatCurrency(file.total_amount)}</small></span>
@@ -467,7 +537,7 @@ export function BatchDetail({ id, reviewId, reviewPage = 1, reviewFilter = "all"
                       // Ready is implied by the "Unduh" button; only exceptions get a status label.
                       <StatusBadge label={config.label} tone={config.tone} />
                     )}
-                    {file.status === "uploaded" ? <Button variant="secondary" onClick={() => void download(file.id, file.filename)} disabled={isDownloading} aria-label={`Unduh file ${file.output_group}`}><Download size={17} aria-hidden />Unduh</Button> : null}
+                    {file.status === "uploaded" ? <Button variant="secondary" onClick={() => download(file)} disabled={isDownloading} loading={bulkDownload.isFileDownloading(file.id)} loadingLabel="Unduh" aria-label={`Unduh file ${file.output_group}`}><Download size={17} aria-hidden />Unduh</Button> : null}
                   </div>
                 );
               })}
@@ -479,5 +549,14 @@ export function BatchDetail({ id, reviewId, reviewPage = 1, reviewFilter = "all"
         </Panel>
       </section>
     ) : null}
+
+    {/* Finalization feedback only; export readiness stays in the File bank section. */}
+    <FinalizeFlowDialog
+      open={flowView !== null && !flow?.hidden}
+      view={flowView ?? "finalizing"}
+      onHide={hideFlow}
+      onClose={closeFlow}
+      returnFocus={flowReturnFocus}
+    />
   </div>;
 }

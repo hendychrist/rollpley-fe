@@ -16,6 +16,7 @@
   "dependencies": {
     "@fontsource/inter": "^5.2.8",
     "@fontsource/plus-jakarta-sans": "^5.2.8",
+    "@lottiefiles/dotlottie-react": "^0.22.3",
     "@reduxjs/toolkit": "^2.14.0",
     "@supabase/ssr": "^0.12.7",
     "@supabase/supabase-js": "^2.86.0",

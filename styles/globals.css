@@ -168,12 +168,42 @@ a {
   border-radius: var(--radius-control);
 }
 
+/* ── Sidebar navigation: shared sliding active indicator ──────────────────────
+   app-shell.tsx sets --nav-index (active item, from the route) and --nav-count.
+   Rows are equal height (grid-auto-rows: 1fr) and the indicator derives its
+   height and offset from the nav box, so there is no fixed px height to clip
+   labels at larger text sizes. CSS transitions never run on the first style,
+   so a reload / direct URL shows the indicator in place; only a change of the
+   active route slides it. */
 .sidebar nav {
+  --nav-gap: 8px;
+  --nav-slide: 280ms;
+  --nav-hover-bg: var(--surface-muted);
+  position: relative;
   display: grid;
-  gap: 8px;
+  grid-auto-rows: 1fr;
+  gap: var(--nav-gap);
+}
+
+.sidebar__indicator {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: calc((100% - (var(--nav-count) - 1) * var(--nav-gap)) / var(--nav-count));
+  border-radius: var(--radius-md);
+  background: var(--brand-primary-soft);
+  pointer-events: none;
+  transform: translateY(calc(var(--nav-index) * (100% + var(--nav-gap))));
+  transition: transform var(--nav-slide) var(--ease-expand);
+}
+
+.sidebar nav[data-active="false"] .sidebar__indicator {
+  visibility: hidden;
 }
 
 .sidebar nav a {
+  position: relative; /* paints above the indicator */
   display: flex;
   align-items: center;
   gap: 16px;
@@ -181,16 +211,112 @@ a {
   border-radius: var(--radius-md);
   color: #52625e;
   font-weight: 500;
+  transition: background-color var(--motion-fast), color var(--motion-fast);
 }
 
-.sidebar nav a:hover {
-  background: var(--surface-muted);
+.sidebar nav a svg {
+  flex-shrink: 0;
+  transition: transform var(--motion-fast);
 }
 
+/* Active background comes from the indicator only. */
 .sidebar nav a.active {
-  background: var(--brand-primary-soft);
   color: var(--brand-primary);
   font-weight: 600;
+}
+
+.sidebar nav a:not(.active):focus-visible {
+  background: var(--nav-hover-bg);
+}
+
+.sidebar nav a:active svg {
+  transform: scale(0.94);
+}
+
+@supports (background: color-mix(in srgb, red 50%, white)) {
+  /* Lighter than the active indicator (--brand-primary-soft). */
+  .sidebar nav {
+    --nav-hover-bg: color-mix(in srgb, var(--brand-primary-soft) 55%, var(--surface));
+  }
+}
+
+@media (hover: hover) {
+  .sidebar nav a:not(.active):hover {
+    background: var(--nav-hover-bg);
+    color: var(--brand-primary);
+  }
+  .sidebar nav a:hover svg {
+    transform: translateX(2px);
+  }
+  .sidebar nav a:hover:active svg {
+    transform: translateX(2px) scale(0.94);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sidebar__indicator,
+  .sidebar nav a svg {
+    transition: none;
+  }
+  .sidebar nav a:hover svg,
+  .sidebar nav a:active svg {
+    transform: none;
+  }
+}
+
+/* ── Sidebar workspace illustration (components/layout/workspace-illustration.tsx)
+   Decorative, 190×120 (500:315), centered directly above the Admin profile.
+   It takes the auto top margin so the Admin profile stays pinned at the
+   bottom exactly as before. The poster and the canvas show the same resting
+   frame, so the swap is instant with no fade and no flash. */
+.sidebar__art {
+  position: relative;
+  flex-shrink: 0;
+  width: 190px;
+  aspect-ratio: 500 / 315;
+  margin: auto auto var(--space-4);
+}
+
+.sidebar__art + .account-menu {
+  margin-top: 0;
+}
+
+.sidebar__art-poster,
+.sidebar__art-player {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.sidebar__art-poster {
+  display: block;
+  user-select: none;
+  pointer-events: none;
+}
+
+.sidebar__art-player {
+  visibility: hidden;
+  line-height: 0;
+}
+
+.sidebar__art[data-ready="true"] .sidebar__art-player {
+  visibility: visible;
+}
+
+.sidebar__art[data-ready="true"] .sidebar__art-poster {
+  visibility: hidden;
+}
+
+/* Hidden on the mobile drawer and short viewports. Keep in sync with
+   MEDIA_ELIGIBLE in workspace-illustration.tsx. */
+@media (max-width: 900px), (max-height: 559px) {
+  .sidebar__art {
+    display: none;
+  }
+  .sidebar__art + .account-menu {
+    margin-top: auto;
+  }
 }
 
 .account-menu {
@@ -311,6 +437,23 @@ a {
 
 .button--primary:hover:not(:disabled) {
   background: var(--brand-primary-hover);
+}
+
+/* Magnetic action icon (components/base/button.tsx sets data-magnetic and
+   --mag-x/--mag-y for mouse pointers only). Only the one edge icon moves; the
+   button, label, spinner and hit area never do. Disabled/loading → no offset. */
+.button--primary[data-magnetic="lead"]:not(:disabled) > svg:first-child:not(.spin),
+.button--primary[data-magnetic="trail"]:not(:disabled) > svg:last-child:not(.spin) {
+  transform: translate(var(--mag-x, 0px), var(--mag-y, 0px));
+  transition: transform var(--motion-fast) var(--ease-expand);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .button--primary[data-magnetic="lead"]:not(:disabled) > svg:first-child:not(.spin),
+  .button--primary[data-magnetic="trail"]:not(:disabled) > svg:last-child:not(.spin) {
+    transform: none;
+    transition: none;
+  }
 }
 
 .button--secondary {
