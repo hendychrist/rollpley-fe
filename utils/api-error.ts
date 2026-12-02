@@ -1,7 +1,7 @@
 import type { FetchBaseQueryError } from "@reduxjs/toolkit/query";
 import type { ApiClientError, ApiEnvelope, ApiErrorBody } from "@/type/api";
 
-interface ErrorContext { method?: string; endpoint?: string; requestId?: string; responseRequestId?: string; operation?: OperationKind; }
+interface ErrorContext { method?: string; endpoint?: string; requestId?: string; responseRequestId?: string; operation?: OperationKind; protectMutationMessage?: boolean; }
 type OperationKind = "employee-list-read" | "master-import-upload";
 // ponytail: operation-specific titles/explanations override the generic status copy;
 // other workflows keep their own wording (e.g. payroll) untouched
@@ -36,10 +36,58 @@ function sanitizeText(value: string) {
     .slice(0, 1000);
 }
 function safeText(value: unknown, fallback = "Request failed.") { return typeof value === "string" && value.trim() ? sanitizeText(value) : fallback; }
-function safeEnvelope(value: unknown): Partial<ApiEnvelope<unknown, unknown>> | undefined {
+// Only public messages emitted by the supported employee mutations may appear in a toast.
+const publicMutationMessages: Readonly<Record<string, readonly string[]>> = {
+  BAD_REQUEST: ["invalid id", "invalid employee id", "malformed request"],
+  VALIDATION_ERROR: [
+    "account number must contain digits only",
+    "account number is required",
+    "invalid account details",
+    "invalid valid_from",
+    "invalid valid_until",
+    "employee or bank not found",
+    "official_name is required",
+    "valid status and reason are required",
+    "validation failed",
+  ],
+  NOT_FOUND: ["employee not found", "account or employee not found"],
+  CONFLICT: ["primary account already exists", "employee NIK already exists", "employee number already exists"],
+  BUSINESS_ERROR: ["terminated employee cannot be reactivated"],
+  UNAUTHENTICATED: ["authentication required", "invalid access token"],
+  FORBIDDEN: ["admin access required"],
+  UNAVAILABLE: ["authorization unavailable"],
+};
+
+function publicMutationMessage(code: string | undefined, value: unknown) {
+  if (typeof value !== "string" || !code || !Object.hasOwn(publicMutationMessages, code)) return undefined;
+  return publicMutationMessages[code].find((message) => message === value);
+}
+
+export function notificationErrorDescription(error: ApiClientError, fallback: string) {
+  return publicMutationMessage(error.code, error.backendMessage) ??
+    (error.kind === "http" && typeof error.status === "number" ? statusCopy[error.status]?.[1] : undefined) ??
+    fallback;
+}
+
+export function notificationDiagnostic(error: ApiClientError): ApiClientError {
+  return {
+    ...error,
+    endpoint: undefined,
+    requestId: error.requestId && /^[a-zA-Z0-9_-]{1,128}$/.test(error.requestId) ? error.requestId : undefined,
+    code: Object.hasOwn(publicMutationMessages, error.code) ||
+      /^(?:HTTP_[1-5]\d{2}|PARSING_ERROR|FETCH_ERROR|TIMEOUT_ERROR|CUSTOM_ERROR|UNEXPECTED_ERROR)$/.test(error.code)
+      ? error.code
+      : "UNKNOWN_ERROR",
+    backendMessage: undefined,
+    backendError: undefined,
+    meta: undefined,
+  };
+}
+
+function safeEnvelope(value: unknown, protectMutationMessage: boolean): Partial<ApiEnvelope<unknown, unknown>> | undefined {
   if (!isRecord(value)) return undefined;
-  const backendError = isRecord(value.error) && typeof value.error.code === "string" ? { code: value.error.code.slice(0, 100), details: sanitizeErrorDetails(value.error.details) } satisfies ApiErrorBody : undefined;
-  return { message: typeof value.message === "string" ? sanitizeText(value.message) : "", error: backendError ?? null, data: null, meta: sanitizeDiagnostic(value.meta) };
+  const backendError = isRecord(value.error) && typeof value.error.code === "string" ? { code: value.error.code.slice(0, 100), details: protectMutationMessage ? undefined : sanitizeErrorDetails(value.error.details) } satisfies ApiErrorBody : undefined;
+  return { message: protectMutationMessage ? publicMutationMessage(backendError?.code, value.message) ?? "" : typeof value.message === "string" ? sanitizeText(value.message) : "", error: backendError ?? null, data: null, meta: protectMutationMessage ? undefined : sanitizeDiagnostic(value.meta) };
 }
 
 function sanitizeErrorDetails(value: unknown): unknown {
@@ -71,7 +119,7 @@ export function normalizeApiError(error: FetchBaseQueryError, context: ErrorCont
   const requestId = context.responseRequestId || context.requestId;
   const operation = context.operation ? OPERATION_COPY[context.operation] : undefined;
   if (typeof error.status === "number") {
-    const envelope = safeEnvelope(error.data);
+    const envelope = safeEnvelope(error.data, context.protectMutationMessage === true);
     const [baseTitle, baseExplanation] = statusCopy[error.status] ?? ["The request failed", "Review the technical details and try again only when it is safe."];
     const title = operation?.title ?? baseTitle;
     const explanation = operation?.explanation ?? baseExplanation;
@@ -84,13 +132,16 @@ export function normalizeApiError(error: FetchBaseQueryError, context: ErrorCont
   const malformed = error.status === "PARSING_ERROR";
   const interrupted = error.status === "CUSTOM_ERROR" && "error" in error && /interrupt|abort/i.test(error.error);
   const isMutation = method !== "GET" && method !== "HEAD";
-  const uncertain = isMutation && (timeout || interrupted || error.status === "FETCH_ERROR");
+  const originalStatus = error.status === "PARSING_ERROR" ? error.originalStatus : undefined;
+  const ambiguousResponse = malformed && (originalStatus === undefined ||
+    originalStatus < 400 || originalStatus >= 500 || [408, 425, 499].includes(originalStatus));
+  const uncertain = isMutation && (timeout || interrupted || error.status === "FETCH_ERROR" || ambiguousResponse);
   // Uncertain outcome: use operation-specific copy when available; the generic
   // "financial action" wording is kept only for workflows that still rely on it.
   let title = offline ? "You appear to be offline" : timeout ? "The request timed out" : interrupted ? "The request was interrupted" : malformed ? "The server returned an unreadable response" : "The server could not be reached";
   let explanation = offline ? "Reconnect to the internet. Your current form values have been kept." : timeout ? "Check the current server state before retrying an action that changes data." : interrupted ? "Your current inputs have been kept. Check the latest server state before submitting this action again." : malformed ? "Do not retry a financial action automatically. Contact support with the technical details." : "Check the API service and network connection, then retry a safe read operation.";
   if (uncertain && operation?.uncertain) { title = operation.uncertain.title; explanation = operation.uncertain.explanation; }
-  return { status: error.status, code: String(error.status), message: safeText("error" in error ? error.error : undefined, title), title, explanation, kind: offline ? "offline" : timeout ? "timeout" : malformed ? "malformed" : "network", method, endpoint, requestId, timestamp, retryable: !isMutation, uncertainMutation: uncertain };
+  return { status: originalStatus ?? error.status, code: String(error.status), message: malformed || context.protectMutationMessage ? title : safeText("error" in error ? error.error : undefined, title), title, explanation, kind: offline ? "offline" : timeout ? "timeout" : malformed ? "malformed" : "network", method, endpoint, requestId, timestamp, retryable: !isMutation, uncertainMutation: uncertain };
 }
 
 export function toApiClientError(error: unknown, context: ErrorContext = {}): ApiClientError {

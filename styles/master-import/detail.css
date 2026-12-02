@@ -191,3 +191,9 @@
     flex-direction: column;
   }
 }
+
+.employee-detail-errors {
+  display: grid;
+  gap: var(--space-4);
+  margin-block-end: var(--space-4);
+}

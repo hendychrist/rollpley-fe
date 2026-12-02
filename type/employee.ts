@@ -67,10 +67,11 @@ export interface PaymentAccount {
   is_primary: boolean;
 }
 
-export interface BankAccountInput {  bank_id: string;
+export interface BankAccountInput {
+  bank_id: string;
   account_number: string;
-  account_holder_name: string;
-  valid_from: string;
-  valid_until: string | null;
-  is_primary: boolean;
+  account_holder_name?: string | null;
+  valid_from?: string | null;
+  valid_until?: string | null;
+  is_primary?: boolean;
 }

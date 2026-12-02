@@ -1,5 +1,6 @@
+import { NotificationProvider } from "@/components/base/notification-provider";
 import { AppShell } from "@/components/layout/app-shell";
 
 export default function ProtectedLayout({ children }: { children: React.ReactNode }) {
-  return <AppShell>{children}</AppShell>;
+  return <NotificationProvider><AppShell>{children}</AppShell></NotificationProvider>;
 }

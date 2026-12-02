@@ -43,8 +43,14 @@ const authenticatedBaseQuery: BaseQueryFn<
     if (result.error.status === 401) {
       await handleUnauthorizedSession(() => { api.dispatch(emptySplitApi.util.resetApiState()); });
     }
+    const apiPath = new URL(publicEnv.apiBaseUrl, "http://localhost").pathname.replace(/\/$/, "");
+    const pathname = new URL(endpoint, "http://localhost").pathname.replace(/\/$/, "");
+    const relativePath = apiPath && pathname.startsWith(`${apiPath}/`) ? pathname.slice(apiPath.length) : pathname;
+    const employeeMutation =
+      (method === "POST" && /^\/employees\/[^/]+\/bank-accounts$/.test(relativePath)) ||
+      (method === "PATCH" && /^\/employees\/[^/]+(?:\/status|\/bank-accounts\/[^/]+)?$/.test(relativePath));
     const responseRequestId = result.meta?.response?.headers.get("X-Request-ID") ?? undefined;
-    return { error: normalizeApiError(result.error, { method, endpoint, requestId, responseRequestId, operation: endpoint.startsWith("/employees") ? "employee-list-read" : undefined }) };
+    return { error: normalizeApiError(result.error, { method, endpoint, requestId, responseRequestId, operation: method === "GET" && relativePath === "/employees" ? "employee-list-read" : undefined, protectMutationMessage: employeeMutation }) };
   }
   if (typeof window !== "undefined") window.sessionStorage.removeItem("rollpley-auth-redirect");
   return { data: result.data };

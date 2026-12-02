@@ -1,0 +1,112 @@
+.viewport {
+  position: fixed;
+  z-index: 80;
+  inset-block-start: max(var(--space-4), env(safe-area-inset-top));
+  inset-inline: max(var(--space-4), env(safe-area-inset-left)) max(var(--space-4), env(safe-area-inset-right));
+  display: grid;
+  justify-items: center;
+  pointer-events: none;
+}
+
+.card {
+  position: relative;
+  isolation: isolate;
+  width: min(100%, 420px);
+  color: var(--text-heading);
+  pointer-events: auto;
+}
+
+.surface {
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin-inline: auto;
+  background: var(--surface);
+  border: 1px solid var(--border-default);
+  border-radius: 20px;
+  box-shadow: 0 8px 28px rgb(23 60 56 / 14%);
+}
+
+.content {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: start;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  font-size: var(--fs-sm);
+}
+
+.body {
+  overflow: auto;
+  overflow-wrap: anywhere;
+  max-height: calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 64px);
+}
+
+.body p {
+  margin: var(--space-1) 0 0;
+  color: var(--text-body);
+  white-space: pre-wrap;
+}
+
+.icon { color: var(--success); }
+.card[data-type="error"] .icon { color: var(--danger); }
+.card[data-type="warning"] .icon { color: var(--warning); }
+
+.dismiss {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  margin: -4px -4px 0 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.dismiss:hover { background: var(--surface-muted); }
+.dismiss:focus-visible { outline: 2px solid var(--brand-primary); }
+
+.card[data-phase="enter"] .surface {
+  animation: surface-enter 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.card[data-phase="enter"] .content {
+  animation: fade-in 170ms ease-out 250ms both;
+}
+
+.card[data-phase="exit"] .surface {
+  animation: surface-exit 350ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.card[data-phase="exit"] .content {
+  animation: fade-out 100ms ease-out both;
+  pointer-events: none;
+}
+
+@keyframes surface-enter {
+  0% { width: 28px; height: 28px; border-radius: 999px; opacity: 0; transform: translateY(-4px); }
+  19% { width: 32px; height: 32px; border-radius: 999px; opacity: 1; transform: translateY(0); }
+  67% { width: 100%; height: 40px; border-radius: 24px; }
+  100% { width: 100%; height: 100%; border-radius: 20px; opacity: 1; }
+}
+
+@keyframes surface-exit {
+  0%, 28% { width: 100%; height: 100%; border-radius: 20px; opacity: 1; }
+  65% { width: 60%; height: 36px; border-radius: 999px; opacity: 1; }
+  100% { width: 28px; height: 28px; border-radius: 999px; opacity: 0; }
+}
+
+@keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes fade-out { from { opacity: 1; } to { opacity: 0; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .card[data-phase="enter"] .surface,
+  .card[data-phase="enter"] .content { animation: fade-in 120ms ease-out both; }
+
+  .card[data-phase="exit"] .surface,
+  .card[data-phase="exit"] .content { animation: fade-out 120ms ease-out both; }
+}
