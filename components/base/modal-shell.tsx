@@ -22,6 +22,8 @@ export type ModalShellProps = {
   /** Class of the dialog container. */
   className: string;
   dismissOnBackdrop?: boolean;
+  /** Prevent a close request while an operation is still pending. */
+  canClose?: () => boolean;
   animated?: boolean;
   trapFocus?: boolean;
   lockScroll?: boolean;
@@ -33,7 +35,7 @@ export type ModalShellProps = {
 };
 
 export function ModalShell({
-  open, onClose, labelledBy, describedBy, className, dismissOnBackdrop = true, animated = false,
+  open, onClose, labelledBy, describedBy, className, dismissOnBackdrop = true, animated = false, canClose,
   trapFocus = false, lockScroll = false, initialFocus, returnFocus, children,
 }: ModalShellProps) {
   const dialogRef = useRef<HTMLElement>(null);
@@ -55,11 +57,11 @@ export function ModalShell({
   }, []);
 
   const requestClose = useCallback(() => {
-    if (closingRef.current) return;
+    if (closingRef.current || canClose?.() === false) return;
     if (!animated || window.matchMedia("(prefers-reduced-motion: reduce)").matches) { onCloseRef.current(); return; }
     closingRef.current = true;
     setClosing(true);
-  }, [animated]);
+  }, [animated, canClose]);
   const requestCloseRef = useRef(requestClose);
   requestCloseRef.current = requestClose;
 

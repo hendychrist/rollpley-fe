@@ -213,6 +213,365 @@
   font-variant-numeric: tabular-nums;
 }
 
+.reconciliation-columns {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-4);
+}
+
+.reconciliation-column {
+  display: flex;
+  flex-direction: column;
+  padding: var(--space-4);
+  background: var(--surface-muted);
+  border-radius: var(--radius-md);
+}
+
+.reconciliation-column h3 {
+  margin: 0 0 8px;
+  color: var(--text-heading);
+  font-size: var(--fs-lg);
+}
+
+.reconciliation-amounts {
+  margin: 0;
+}
+
+.reconciliation-amounts > div,
+.reconciliation-transfer summary {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px 16px;
+  padding: 7px 0;
+}
+
+.reconciliation-amounts dd,
+.reconciliation-transfer summary strong {
+  margin: 0;
+  color: var(--text-heading);
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.reconciliation-amounts small,
+.reconciliation-transfer p,
+.reconciliation-summary-note {
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+}
+
+.reconciliation-column__total {
+  margin-top: auto;
+  padding-top: 8px;
+}
+
+.reconciliation-column__total > div {
+  border-top: 1px solid var(--border-default);
+  padding: 12px 0 0;
+  font-weight: 700;
+}
+
+.reconciliation-transfer summary,
+.reconciliation-detail-link {
+  cursor: pointer;
+}
+
+.reconciliation-transfer summary::-webkit-details-marker {
+  display: none;
+}
+
+.reconciliation-detail-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0;
+  color: var(--brand-primary);
+  background: none;
+  border: 0;
+  font: inherit;
+  text-align: left;
+}
+
+.reconciliation-detail-link:hover {
+  text-decoration: underline;
+}
+
+.reconciliation-transfer summary span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.reconciliation-transfer[open] summary svg {
+  transform: rotate(180deg);
+}
+
+.reconciliation-transfer .reconciliation-amounts {
+  border-left: 1px solid var(--border-default);
+  padding-left: 12px;
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+}
+
+.reconciliation-transfer p {
+  margin: 0 0 4px 12px;
+}
+
+.reconciliation-balance {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  padding: 12px 0;
+}
+
+.reconciliation-summary-note {
+  margin: 0 0 12px;
+}
+
+.review-table__deduction {
+  display: block;
+  color: var(--text-secondary);
+  font-weight: 500;
+}
+
+.confirmed-payment-table td {
+  height: 56px;
+  padding-block: var(--space-2);
+}
+
+.confirmed-payment-table .review-table__name,
+.confirmed-payment-table .review-table__muted {
+  white-space: normal;
+}
+
+.confirmed-payment-table .review-table__payment {
+  width: 1%;
+  white-space: nowrap;
+}
+
+.confirmed-payment-table .review-table__payment-trigger,
+.confirmed-payment-table .review-table__more,
+.review-table__row-actions .button {
+  min-height: 40px;
+  padding-inline: var(--space-2);
+  font-size: var(--fs-sm);
+}
+
+.confirmed-payment-table .review-table__payment-trigger {
+  margin-inline-start: calc(-1 * var(--space-2));
+  color: var(--brand-primary);
+  gap: var(--space-1);
+}
+
+.confirmed-payment-table .review-table__more {
+  min-width: 40px;
+}
+
+.confirmed-payment-table .button:focus-visible,
+.review-table__row-actions .button:focus-visible {
+  outline: 2px solid var(--brand-primary);
+  outline-offset: 2px;
+}
+
+.review-table__row-actions {
+  position: fixed;
+  inset: min(var(--action-top, 50vh), calc(100dvh - 56px)) var(--action-right, var(--space-4)) auto auto;
+  margin: 0;
+  padding: var(--space-1);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  box-shadow: var(--shadow-floating);
+}
+
+.dialog-card.loan-deduction-dialog {
+  position: fixed;
+  inset: var(--space-3) var(--space-3) auto auto;
+  width: min(440px, calc(100% - 2 * var(--space-3)));
+  max-height: calc(100dvh - 2 * var(--space-3));
+  max-width: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  overflow: hidden;
+  color: var(--text-heading);
+}
+
+.loan-deduction-dialog__header {
+  flex-shrink: 0;
+  position: relative;
+  padding: var(--space-4) var(--space-4) var(--space-3);
+  padding-inline-end: 56px;
+  border-bottom: 1px solid var(--border-default);
+}
+
+.loan-deduction-dialog__header h3 {
+  margin: 0 0 var(--space-1);
+}
+
+.loan-deduction-dialog .loan-deduction-dialog__byline {
+  overflow-wrap: anywhere;
+  font-size: var(--fs-sm);
+}
+
+.loan-deduction-dialog .loan-deduction-dialog__close {
+  position: absolute;
+  inset: var(--space-3) var(--space-3) auto auto;
+  width: 40px;
+  min-height: 40px;
+  padding: 0;
+}
+
+.loan-deduction-dialog__body {
+  min-height: 0;
+  display: grid;
+  align-content: start;
+  gap: var(--space-4);
+  overflow: auto;
+  padding: var(--space-3) var(--space-4) var(--space-4);
+}
+
+.payment-method-options,
+.loan-deduction-dialog__loan {
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.payment-method-options {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.payment-method-options legend {
+  margin-block-end: var(--space-2);
+  padding: 0;
+  font-weight: 600;
+}
+
+.payment-method-options__choices {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-2);
+}
+
+.payment-method-options__choices label {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 40px;
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-control);
+  font-size: var(--fs-sm);
+}
+
+.payment-method-options__choices label:has(:checked) {
+  border-color: var(--brand-primary);
+  background: var(--brand-primary-soft);
+}
+
+.payment-method-options__choices label:has(:disabled) {
+  color: var(--text-secondary);
+}
+
+.payment-method-options__choices input[type="radio"] {
+  width: auto;
+  min-height: 0;
+  margin: 0;
+  accent-color: var(--brand-primary);
+}
+
+.loan-deduction-dialog__loan {
+  padding-block-start: var(--space-3);
+  border-top: 1px solid var(--border-default);
+}
+
+.loan-deduction-dialog__loan .reconciliation-amounts {
+  margin: 0;
+}
+
+.loan-deduction-dialog__loan .reconciliation-amounts small {
+  display: block;
+}
+
+.loan-deduction-dialog__field {
+  display: grid;
+  gap: var(--space-1);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+}
+
+.loan-deduction-dialog__field textarea {
+  resize: vertical;
+}
+
+.loan-deduction-dialog__input {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding-inline-start: var(--space-2);
+  color: var(--text-secondary);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-control);
+}
+
+.loan-deduction-dialog__input input {
+  min-width: 0;
+  width: 100%;
+  min-height: 38px;
+  color: var(--text-heading);
+  border: 0;
+  background: transparent;
+  padding: var(--space-1) var(--space-2);
+  font: inherit;
+}
+
+.loan-deduction-dialog__body .button {
+  justify-self: start;
+  min-height: 38px;
+  padding-inline: var(--space-3);
+}
+
+.loan-deduction-dialog .field-help,
+.loan-deduction-dialog .loan-deduction-dialog__success {
+  font-size: var(--fs-sm);
+}
+
+.loan-deduction-dialog .loan-deduction-dialog__success {
+  color: var(--success);
+}
+
+.dialog-backdrop:has(> .loan-deduction-dialog) {
+  overflow: clip;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .success-dialog-backdrop--animated > .loan-deduction-dialog {
+    transform: translateX(0);
+    transition: transform var(--motion-collapse) var(--ease-expand);
+  }
+
+  @starting-style {
+    .success-dialog-backdrop--animated > .loan-deduction-dialog {
+      transform: translateX(calc(100% + var(--space-3)));
+    }
+  }
+
+  .success-dialog-backdrop--animated.is-closing > .loan-deduction-dialog {
+    transform: translateX(calc(100% + var(--space-3)));
+    transition-duration: 160ms;
+    transition-timing-function: var(--ease-collapse);
+  }
+}
+
 .population-row {
   display: flex;
   gap: 8px;
@@ -332,6 +691,9 @@
 }
 
 @media (max-width:800px) {
+  .reconciliation-columns {
+    grid-template-columns: 1fr;
+  }
   .metric-grid {
     grid-template-columns: 1fr 1fr;
   }

@@ -15,6 +15,8 @@ import { usePayrollExportDownloads, allExportsReady, readyExportFiles, bulkDownl
 import { formatCurrency, formatDateTime, periodLabel } from "@/utils/format";
 import { ReviewQueue } from "@/components/payroll/review-queue";
 import { SourceWarnings } from "@/components/payroll/source-warnings";
+import { DecisionHistory } from "@/components/payroll/decision-history";
+import { ReconciliationSummary } from "@/components/payroll/reconciliation-summary";
 import { ProcessingCard } from "@/components/payroll/processing-card";
 import { FinalizeFlowDialog, type FinalizeFlowView } from "@/components/payroll/finalize-flow-dialog";
 import { getApiError } from "@/redux/api";
@@ -32,6 +34,12 @@ const OPERATION_LABELS = {
   confirmPeriod: "Menyimpan periode…",
 } as const;
 type Operation = keyof typeof OPERATION_LABELS;
+
+function focusDetail(id: string) {
+  const target = document.getElementById(id);
+  target?.focus({ preventScroll: true });
+  target?.scrollIntoView({ block: "nearest" });
+}
 
 function reconciliationBlockerLabel(blocker: string): string {
   const normalized = blocker.trim().toLowerCase().replace(/\.$/, "");
@@ -69,6 +77,13 @@ export function BatchDetail({ id, reviewId, reviewPage = 1, reviewFilter = "all"
   const [periodMonth, setPeriodMonth] = useState("");
   const [periodYear, setPeriodYear] = useState("");
   const [showPeriodDialog, setShowPeriodDialog] = useState(false);
+  const [roundingOpen, setRoundingOpen] = useState(false);
+  const [resolvedOpen, setResolvedOpen] = useState(false);
+  const [rejectedOpen, setRejectedOpen] = useState(false);
+  const [savingDeduction, setSavingDeduction] = useState(false);
+  const [deductionRefreshRequired, setDeductionRefreshRequired] = useState(false);
+  const [refreshingDeduction, setRefreshingDeduction] = useState(false);
+  const deductionRefreshRef = useRef(false);
   const lastErrorRef = useRef<ApiClientError | null>(null);
   // Operations owned by this component's guard(). The ref is the synchronous
   // lock; the state drives rendering. Review decisions are NOT guarded here
@@ -204,7 +219,7 @@ export function BatchDetail({ id, reviewId, reviewPage = 1, reviewFilter = "all"
   // If export generation fails, the reviewer can retry just the export
   // via the "Buat / coba ulang ekspor" button without re-finalizing.
   async function handleFinalizeAndExport() {
-    if (finalizingRef.current || activeOperationRef.current !== null) return;
+    if (finalizingRef.current || activeOperationRef.current !== null || savingDeduction || deductionRefreshRequired) return;
     finalizingRef.current = true;
     try {
       if (!window.confirm("Finalisasi bersifat utuh dan tidak dapat diubah. Lanjutkan hanya jika seluruh ringkasan sudah benar.")) return;
@@ -219,6 +234,26 @@ export function BatchDetail({ id, reviewId, reviewPage = 1, reviewFilter = "all"
     } finally {
       finalizingRef.current = false;
       setFinalizePhase("idle");
+    }
+  }
+
+  async function refreshDeductionState() {
+    if (deductionRefreshRef.current) return;
+    deductionRefreshRef.current = true;
+    setRefreshingDeduction(true);
+    try {
+      await Promise.all([
+        state.batch.refetch().unwrap(),
+        state.resolvedMatches.refetch().unwrap(),
+        state.pendingMatches.refetch().unwrap(),
+        state.reconciliation.refetch().unwrap(),
+      ]);
+      setDeductionRefreshRequired(false);
+    } catch {
+      // Keep the lock until all three reads succeed.
+    } finally {
+      deductionRefreshRef.current = false;
+      setRefreshingDeduction(false);
     }
   }
 
@@ -259,14 +294,6 @@ export function BatchDetail({ id, reviewId, reviewPage = 1, reviewFilter = "all"
   const blockerRowIssues = blockingIssues.filter((issue) => !isSourceArithmeticCategory(issue));
   const hasFinalizationBlockers = Boolean(reconciliation?.blockers.length || blockingIssues.length);
 
-  // transfer_total=0 with difference_known=false means the backend hasn't
-  // completed the calculation yet — display "Belum dihitung", not "Rp0".
-  // difference_known=false means no calculation was performed for at least one
-  // approved row (missing period, unknown amount, no employee, no account,
-  // invalid fee policy, or source_net < fee). transfer_total in that case is
-  // a partial sum, not a valid zero — so use difference_known directly.
-  const transferCalcIncomplete = reconciliation ? !reconciliation.difference_known : false;
-
   const periodMissing = !batch.period;
   const showPeriodAction = periodMissing && batch.status !== "finalized";
   const reconciliationInitialLoading = !reconciliation && state.reconciliation.isLoading;
@@ -304,6 +331,10 @@ export function BatchDetail({ id, reviewId, reviewPage = 1, reviewFilter = "all"
     {/* Review queue — always available when the batch is reviewable.
         The pending cards section shows an empty state when there are no
         pending rows; the confirmed card is always reachable. */}
+    {deductionRefreshRequired ? <Alert tone="warning" title="Periksa status potongan pinjaman">
+      <p>Muat ulang batch, baris terkonfirmasi, dan rekonsiliasi sebelum mengubah pembayaran lagi.</p>
+      <Button type="button" variant="secondary" loading={refreshingDeduction} disabled={savingDeduction || state.batch.isFetching || state.resolvedMatches.isFetching || state.reconciliation.isFetching} onClick={() => void refreshDeductionState()}>Muat ulang data payroll</Button>
+    </Alert> : null}
     <ReviewQueue
       matches={pendingRows}
       pendingTotal={pendingTotal}
@@ -320,7 +351,7 @@ export function BatchDetail({ id, reviewId, reviewPage = 1, reviewFilter = "all"
       save={state.review}
       createEmployee={createFromReview}
       createError={createError}
-      busy={activeBusy}
+      busy={activeBusy || savingDeduction || deductionRefreshRequired}
       removeAlias={state.removeAlias}
       reopen={batch.status === "finalized" ? undefined : (matchId, reason) => state.reopen(matchId, reason)}
       resolvedMatches={state.resolvedMatches}
@@ -332,6 +363,13 @@ export function BatchDetail({ id, reviewId, reviewPage = 1, reviewFilter = "all"
       rejectedPage={state.rejectedPage}
       setRejectedPage={state.setRejectedPage}
       retryRejectedPage={state.retryRejectedPage}
+      resolvedOpen={resolvedOpen}
+      setResolvedOpen={setResolvedOpen}
+      rejectedOpen={rejectedOpen}
+      setRejectedOpen={setRejectedOpen}
+      canEditDeduction={!deductionRefreshRequired && ["matched", "reconciled"].includes(batch.status)}
+      onSavingDeduction={setSavingDeduction}
+      onDeductionRecoveryNeeded={() => setDeductionRefreshRequired(true)}
     />
 
     {state.reconciliation.isError ? <BaseInlineError error={state.reconciliation.error} /> : null}
@@ -356,27 +394,20 @@ export function BatchDetail({ id, reviewId, reviewPage = 1, reviewFilter = "all"
     {reconciliation ? (
       <section className="workflow-section">
         <div className="section-heading">
-          <div><h2>Rekonsiliasi</h2><p>Nominal berikut dihitung oleh backend dari data sumber dan rekening yang layak.</p></div>
+          <div><h2>Rekonsiliasi</h2></div>
           {reconciliationRefreshing ? <span className="reconciliation-loading-label" role="status"><RefreshCw className="spin" aria-hidden size={15} />Memperbarui rekonsiliasi…</span> : state.reconciliation.isError ? <StatusBadge label="Perlu dimuat ulang" tone="warning" /> : !reconciliation.finalizable && batch.status !== "finalized" ? <StatusBadge label="Belum siap" tone="warning" /> : null /* ready is shown by the enabled Finalisasi button; a finalized batch needs no reconciliation badge */}
         </div>
         <Panel>
-          <div className="metric-grid">
-            <div><span>Neto PDF</span><strong>{formatCurrency(reconciliation.printed_net_total)}</strong></div>
-            <div><span>Transfer</span>
-              <strong>{transferCalcIncomplete ? <em className="muted">Belum dihitung</em> : formatCurrency(reconciliation.transfer_total)}</strong>
-            </div>
-            <div><span>Biaya transfer</span>
-              <strong>{transferCalcIncomplete ? <em className="muted">Belum dihitung</em> : formatCurrency(reconciliation.fee_total)}</strong>
-            </div>
-            <div><span>Selisih rekonsiliasi</span>
-              <strong>{reconciliation.difference_known ? formatCurrency(reconciliation.difference) : "Belum diketahui"}</strong>
-            </div>
-          </div>
-          <div className="population-row">
-            <span>{reconciliation.approved_rows} disetujui</span>
-            <span>{reconciliation.unresolved_rows} belum selesai</span>
-            <span>{reconciliation.excluded_rows} dikeluarkan</span>
-          </div>
+          <ReconciliationSummary
+            data={reconciliation}
+            current={reconciliationCurrent && !savingDeduction}
+            roundingCount={toleranceIssues.length}
+            files={state.exportsQuery.currentData}
+            finalized={batch.status === "finalized"}
+            onShowRounding={() => { setRoundingOpen(true); focusDetail("source-warnings-toggle"); }}
+            onShowExcluded={() => { setRejectedOpen(true); focusDetail("rejected-queue-toggle"); }}
+            onShowDeductions={() => { setResolvedOpen(true); focusDetail(document.getElementById("resolved-queue-toggle") ? "resolved-queue-toggle" : "review-heading"); }}
+          />
 
           {hasFinalizationBlockers ? (
             <div className="blocker-actions">
@@ -439,7 +470,8 @@ export function BatchDetail({ id, reviewId, reviewPage = 1, reviewFilter = "all"
           ) : null}
 
           {/* Informational source warnings: collapsed summary, details on demand. */}
-          <SourceWarnings nominal={sourceArithmeticWarnings} rounding={toleranceIssues} roundingTotal={reconciliation.rounding_delta_total} />
+          <DecisionHistory key={id} batchId={id} />
+          <SourceWarnings nominal={sourceArithmeticWarnings} rounding={toleranceIssues} roundingTotal={reconciliation.rounding_delta_total} open={roundingOpen} onToggle={() => setRoundingOpen(!roundingOpen)} />
 
           {informationalIssues.length > 0 ? (
             <div className="arithmetic-issues informational-issues">
@@ -471,7 +503,7 @@ export function BatchDetail({ id, reviewId, reviewPage = 1, reviewFilter = "all"
                 onClick={() => void handleFinalizeAndExport()}
                 loading={finalizePhase !== "idle"}
                 loadingLabel={finalizePhase === "exporting" ? OPERATION_LABELS.generate : finalizePhase === "finalizing" ? OPERATION_LABELS.finalizeAndExport : undefined}
-                disabled={!reconciliationCurrent || !reconciliation.finalizable || finalizePhase !== "idle" || activeBusy}
+                disabled={!reconciliationCurrent || !reconciliation.finalizable || finalizePhase !== "idle" || activeBusy || savingDeduction || deductionRefreshRequired}
               >
                 <FileCheck2 size={17} />{reconciliationCurrent ? "Finalisasi & buat Excel" : "Menunggu rekonsiliasi"}
               </Button>
