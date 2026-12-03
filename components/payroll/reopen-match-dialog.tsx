@@ -5,6 +5,7 @@ import { BaseInlineError } from "@/components/base/error-state";
 import { Button } from "@/components/base/button";
 import { decodeReopenGuardReason } from "@/utils/alias-conflict";
 import { resolvedRowMeta } from "@/components/payroll/review-queue";
+import { formatCurrency } from "@/utils/format";
 import type { ApiClientError } from "@/type/api";
 import type { PayrollActionResult } from "@/hooks/use-payroll-detail";
 import type { PayrollMatch } from "@/type/payroll";
@@ -109,6 +110,10 @@ export function ReopenMatchDialog({ open, match, mode = "confirmed", onCancel, o
             Baris “{meta.name || "Nama tidak terbaca"}”{meta.position ? <> ({meta.position})</> : null}
             {meta.location ? <> — {meta.location}</> : null} dikembalikan ke antrean <strong>Perlu diperiksa</strong>. Keputusan lama tercatat di audit log.
           </p>}
+          {!rejected && match.PaymentMethod === "cash" ? <p>Cara bayar tunai akan dihapus. Pilih cara bayar lagi setelah karyawan dikonfirmasi.</p> : null}
+          {!rejected && match.LoanDeduction != null && match.LoanDeduction > 0 ? (
+            <p>Potongan pinjaman <strong>{formatCurrency(match.LoanDeduction)}</strong> akan dihapus ketika kecocokan dibatalkan.</p>
+          ) : null}
         </div>
         <form onSubmit={submit}>
           <label>

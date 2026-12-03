@@ -25,8 +25,7 @@ function toWarning(kind: WarningKind, issue: ReconciliationIssue): SourceWarning
  * They never block finalization, so they are collapsed by default: a compact
  * summary first, details only on request, 5 per page in stable page/row order.
  */
-export function SourceWarnings({ nominal, rounding, roundingTotal }: { nominal: ReconciliationIssue[]; rounding: ReconciliationIssue[]; roundingTotal?: number | null }) {
-  const [open, setOpen] = useState(false);
+export function SourceWarnings({ nominal, rounding, roundingTotal, open, onToggle }: { nominal: ReconciliationIssue[]; rounding: ReconciliationIssue[]; roundingTotal?: number | null; open: boolean; onToggle: () => void }) {
   const [filter, setFilter] = useState<Filter>("all");
   const [page, setPage] = useState(1);
   const bodyId = useId();
@@ -54,7 +53,7 @@ export function SourceWarnings({ nominal, rounding, roundingTotal }: { nominal: 
   function selectFilter(next: Filter) { setFilter(next); setPage(1); }
 
   return <section className="resolved-queue source-warnings">
-    <button type="button" className="resolved-queue__toggle source-warnings__toggle" aria-expanded={open} aria-controls={bodyId} onClick={() => setOpen((value) => !value)}>
+    <button id="source-warnings-toggle" type="button" className="resolved-queue__toggle source-warnings__toggle" aria-expanded={open} aria-controls={bodyId} onClick={onToggle}>
       <TriangleAlert aria-hidden size={20} className="source-warnings__icon" />
       <span className="source-warnings__summary">
         <span><span className="resolved-queue__eyebrow">Peringatan sumber · {total}</span> <span className="resolved-queue__count">{counts}</span></span>
@@ -80,7 +79,7 @@ export function SourceWarnings({ nominal, rounding, roundingTotal }: { nominal: 
               <th scope="col">Lokasi</th>
               <th scope="col" className="num">Neto PDF</th>
               <th scope="col" className="num">Gross − potongan</th>
-              <th scope="col" className="num">Selisih</th>
+              <th scope="col" className="num">Selisih terhadap neto PDF</th>
             </tr>
           </thead>
           <tbody>

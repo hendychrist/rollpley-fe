@@ -1,6 +1,6 @@
 import { emptySplitApi } from "@/redux/api";
 import type { ApiEnvelope, StandardPageMeta } from "@/type/api";
-import type { BulkDeletePayrollResult, ExportFile, NameSuggestionsResult, PayrollBatch, PayrollDeletionSelection, PayrollMatch, ProcessingStatus, Reconciliation, ReopenMatchResponse, ReviewMatchResponse } from "@/type/payroll";
+import type { BulkDeletePayrollResult, ExportFile, LoanDeductionResult, PaymentMethod, PaymentMethodResult, NameSuggestionsResult, PayrollBatch, PayrollDeletionSelection, PayrollDecisionEvent, PayrollMatch, ProcessingStatus, Reconciliation, ReopenMatchResponse, ReviewMatchResponse } from "@/type/payroll";
 
 export const payrollApi = emptySplitApi.injectEndpoints({
   endpoints: (build) => ({
@@ -58,10 +58,35 @@ export const payrollApi = emptySplitApi.injectEndpoints({
       transformResponse: (response: ApiEnvelope<ReviewMatchResponse>) => response.data,
       invalidatesTags: (_result, _error, { batchId }) => [{ type: "PayrollMatch", id: batchId }, { type: "Reconciliation", id: batchId }],
     }),
+    getPayrollDecisionHistory: build.query<{ rows: PayrollDecisionEvent[]; meta: StandardPageMeta }, { batchId: string; page: number; pageSize: number }>({
+      query: ({ batchId, page, pageSize }) => ({ url: `/payroll/batches/${batchId}/decision-history`, params: { page, page_size: pageSize } }),
+      transformResponse: (response: ApiEnvelope<PayrollDecisionEvent[], StandardPageMeta>) => ({ rows: response.data, meta: response.meta }),
+      providesTags: (_result, _error, { batchId }) => [{ type: "PayrollMatch", id: batchId }],
+    }),
     getReconciliation: build.query<Reconciliation, string>({
       query: (id) => `/payroll/batches/${id}/reconciliation`,
       transformResponse: (response: ApiEnvelope<Reconciliation>) => response.data,
       providesTags: (_result, _error, id) => [{ type: "Reconciliation", id }],
+    }),
+    setPaymentMethod: build.mutation<PaymentMethodResult, { batchId: string; matchId: string; payment_method: PaymentMethod; expected_employee_id: string; reason: string }>({
+      query: ({ batchId, matchId, ...body }) => ({ url: `/payroll/batches/${batchId}/matches/${matchId}/payment-method`, method: "PUT", body }),
+      transformResponse: (response: ApiEnvelope<PaymentMethodResult>) => response.data,
+      invalidatesTags: (_result, error, { batchId }) => error ? [] : [
+        { type: "PayrollMatch", id: batchId },
+        { type: "Reconciliation", id: batchId },
+      ],
+    }),
+    setLoanDeduction: build.mutation<LoanDeductionResult, { batchId: string; matchId: string; amount: number; expected_employee_id: string }>({
+      query: ({ batchId, matchId, ...body }) => ({ url: `/payroll/batches/${batchId}/matches/${matchId}/loan-deduction`, method: "PUT", body }),
+      transformResponse: (response: ApiEnvelope<LoanDeductionResult>) => response.data,
+      invalidatesTags: (_result, error, { batchId }) => {
+        if (error && error.status !== 404 && error.status !== 409 && !error.uncertainMutation) return [];
+        return [
+          { type: "PayrollMatch", id: batchId },
+          { type: "Reconciliation", id: batchId },
+          ...(error ? [{ type: "PayrollBatch" as const, id: batchId }] : []),
+        ];
+      },
     }),
     // Fix #11: revert a confirmed auto_matched decision back to the review
     // queue. Only matched/reconciled batches + auto_matched rows are valid.
@@ -81,7 +106,7 @@ export const payrollApi = emptySplitApi.injectEndpoints({
     }),
     finalizePayroll: build.mutation<unknown, string>({
       query: (id) => ({ url: `/payroll/batches/${id}/finalize`, method: "POST" }),
-      invalidatesTags: (_result, _error, id) => [{ type: "PayrollBatch", id }, { type: "PayrollBatch", id: "LIST" }, { type: "Export", id }],
+      invalidatesTags: (_result, _error, id) => [{ type: "PayrollBatch", id }, { type: "PayrollBatch", id: "LIST" }, { type: "Reconciliation", id }, { type: "PayrollMatch", id }, { type: "Export", id }],
     }),
     getExports: build.query<ExportFile[], string>({
       query: (id) => `/payroll/batches/${id}/exports`,
@@ -127,6 +152,9 @@ export const {
   useReviewPayrollMatchMutation,
   useReopenPayrollMatchMutation,
   useGetReconciliationQuery,
+  useGetPayrollDecisionHistoryQuery,
+  useSetLoanDeductionMutation,
+  useSetPaymentMethodMutation,
   useConfirmPeriodMutation,
   useFinalizePayrollMutation,
   useGetExportsQuery,

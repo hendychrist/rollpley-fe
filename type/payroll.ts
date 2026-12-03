@@ -68,6 +68,8 @@ export interface PayrollSourceRow {
   [key: string]: string | number | boolean | string[] | null | undefined;
 }
 
+export type PaymentMethod = "bank_transfer" | "cash";
+
 export interface PayrollMatch {
   ID: string;
   RowID: string;
@@ -75,6 +77,10 @@ export interface PayrollMatch {
   Status: string;
   MatchMethod: string;
   MatchedEmployeeID: string | null;
+  LoanDeduction?: number;
+  PaymentMethod?: PaymentMethod | null;
+  PaymentMethodReason?: string | null;
+  PaymentMethodConfirmationRequired?: boolean;
   Row: PayrollSourceRow;
   ReasonCode: string;
   /**
@@ -170,8 +176,54 @@ export interface ReconciliationIssue {
   rounding_delta?: number;
 }
 
+export interface PaymentGroupTotal {
+  output_group: ExportFile["output_group"];
+  recipient_count: number;
+  transfer_total: number;
+  fee_total: number;
+  loan_deduction_total: number;
+  export_recipient_count: number | null;
+  export_total_amount: number | null;
+  export_matches: boolean | null;
+}
+
+export interface PayrollDecisionEvent {
+  id: string;
+  occurred_at: string;
+  action: "excluded" | "confirmed" | "returned_to_review" | "review_status_changed" | "loan_deduction_set" | "payment_method_set";
+  match_id: string;
+  row_id: string;
+  page: number;
+  row_number: number | null;
+  raw_name: string;
+  actor_id: string | null;
+  previous_status: string | null;
+  status: string | null;
+  employee_id: string | null;
+  reason: string | null;
+  reason_provenance: "recorded" | "derived_from_reopen" | "derived_from_current_decision" | null;
+  provenance: "recorded" | "legacy";
+  loan_deduction_before: number | null;
+  loan_deduction_after: number | null;
+  contributes_to_totals: boolean;
+  payment_method_before?: PaymentMethod | null;
+  payment_method_after?: PaymentMethod | null;
+}
+
 export interface Reconciliation {
   batch_id: string;
+  printed_gross_total: number | null;
+  printed_deduction_total: number | null;
+  source_calculated_net_total: number | null;
+  source_other_arithmetic_delta_total: number | null;
+  source_totals_complete: boolean;
+  amount_source: "live" | "snapshot";
+  payment_totals_complete: boolean;
+  payment_groups: PaymentGroupTotal[];
+  cash_total?: number;
+  cash_recipient_count?: number;
+  batch_difference: number | null;
+  batch_balanced: boolean;
   source_rows: number;
   matched_rows: number;
   pending_rows: number;
@@ -188,6 +240,7 @@ export interface Reconciliation {
   extraction_difference: number | null;
   transfer_total: number;
   fee_total: number;
+  loan_deduction_total?: number;
   difference: number;
   difference_known: boolean;
   finalizable: boolean;
@@ -196,6 +249,26 @@ export interface Reconciliation {
   unknown_amount_fields?: string[];
   /** Signed integer sum of all accepted rounding deltas. BE returns even when difference_known=false. Zero is valid. */
   rounding_delta_total?: number;
+}
+
+export interface PaymentMethodResult {
+  payment_method: PaymentMethod;
+  reason: string | null;
+  status: string;
+  loan_deduction: number;
+  cash_amount: number | null;
+}
+
+export interface LoanDeductionResult {
+  payment_method?: PaymentMethod | null;
+  batch_id: string;
+  match_id: string;
+  employee_id: string;
+  loan_deduction: number;
+  source_net: number;
+  fee: number | null;
+  transfer_amount: number | null;
+  max_amount: number | null;
 }
 
 export interface ExportFile {
